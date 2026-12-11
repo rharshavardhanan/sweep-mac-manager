@@ -4,8 +4,8 @@ A native macOS storage, cleanup and security utility, written in Swift and Swift
 large and duplicate files, checks what runs at login, scans for known malware, and shows where your disk went. It
 runs entirely on your Mac: no account, no analytics, and no network unless you turn a feature on.
 
-> **Status: early, unsigned source release.** Sweep asks for Full Disk Access, so read the safety model below before
-> you grant it. Real removals are off until you turn off **Dry run** in Settings, and a Debug build never changes your
+> **Status: early release.** Downloads are signed but not yet notarized by Apple (see Install). Sweep asks for Full
+> Disk Access, so read the safety model below before you grant it. Real removals are off until you turn off **Dry run** in Settings, and a Debug build never changes your
 > files at all.
 
 ## Features
@@ -19,6 +19,30 @@ runs entirely on your Mac: no account, no analytics, and no network unless you t
 - **Performance**: login items, a live monitor, and maintenance jobs, run by a small privileged helper.
 - **History**: every action journaled, with Restore and Reveal in Finder.
 - **Menu bar**: free space, memory, CPU, Trash, network and battery at a glance.
+
+## Install
+
+1. Download `Sweep-<version>.dmg` from [Releases](../../releases/latest) and open it.
+2. Drag **Sweep** onto **Applications**.
+3. Open Sweep from Applications. The first time, macOS says it can't check Sweep for malicious software, because
+   releases are not yet notarized by Apple. Click **Done**, then open **System Settings › Privacy & Security**,
+   scroll to the message about Sweep, click **Open Anyway**, and confirm with your password. You do this once.
+4. A short welcome follows: your disk at a glance, Full Disk Access, and a first Smart Care scan.
+
+Prefer to build it yourself? See Requirements and Build below.
+
+## Updates
+
+Sweep can keep itself up to date, but it never checks unless you say so: turn on **Check for new versions of Sweep**
+in the welcome's last step or in Settings › Network, or choose **Sweep › Check for Updates…** for a single check.
+
+- A check downloads one small public file (`appcast.xml`) from this repository's latest release. Nothing about your
+  Mac is sent beyond what any download sends (the app's name and version in the user agent).
+- Every update is signed with the project's EdDSA key, and Sweep refuses any download whose signature doesn't
+  match the key built into it. Updates are made with [Sparkle](https://sparkle-project.org).
+- Sweep installs an update itself, so the Open Anyway step is not needed again. A file Sweep downloads on its own
+  is not marked as downloaded from the internet the way a browser download is.
+- Builds made from source have no update feed, so they never check.
 
 ## Requirements
 
@@ -99,7 +123,8 @@ Sweep is built so that one bug can't wipe your data:
   them all, with Restore. Entries a crash left pending are reconciled at the next launch.
 - **iCloud.** Cloud-only files are never downloaded and never counted as on your Mac.
 - **No network by default.** Update checks and VirusTotal hash lookups are opt-in, one toggle each. A lookup sends
-  only a SHA-256, never a file.
+  only a SHA-256, never a file. Every request goes through `NetworkGate`, except Sweep's own update checks, which
+  Sparkle makes from `Sweep/Updates/` only; a source-guard test keeps Sparkle in that folder.
 - **Processes.** External tools run with absolute paths and argument arrays, never a shell string. The app never
   runs as root.
 
@@ -116,6 +141,36 @@ duplicates, a fake malicious launch agent, and symlink traps that point at `/Sys
 an unlocked screen.
 
 `scripts/shot.sh <name> [args]` launches a Debug build that photographs its own window into `screenshots/` and quits.
+
+## Releasing (maintainers)
+
+Once per Mac, make the update-signing key. It lives in your login keychain; back it up, because without it you can
+never ship another update to people who already have Sweep:
+
+```bash
+xcodebuild -project Sweep.xcodeproj -scheme Sweep -derivedDataPath build -resolvePackageDependencies
+build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys            # prints the public key
+build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/sweep-update-key.backup
+```
+
+Then, for each version:
+
+```bash
+scripts/release.sh 0.2.0 notes.txt            # makes dist/Sweep-0.2.0.dmg and dist/appcast.xml
+scripts/release.sh 0.2.0 notes.txt --publish  # the same, then `gh release create v0.2.0` with both files
+```
+
+- `release.sh` builds a universal Release app. It bakes in the feed URL (this repo's
+  `releases/latest/download/appcast.xml`) and your public key, then packs the disk image. Each line of
+  `notes.txt` becomes a bullet in the update window.
+- Source paths are stripped from the binaries. The signing certificate's name stays readable by anyone
+  (`codesign -dvv`), and the script prints it so you can check it before publishing. An Apple Development
+  certificate is named after your Apple Account's email address.
+- **No Open Anyway for your users:** with a paid Apple Developer Program membership, create a *Developer ID
+  Application* certificate and a notarytool profile
+  (`xcrun notarytool store-credentials sweep-notary --apple-id … --team-id …`), then run
+  `NOTARY_PROFILE=sweep-notary scripts/release.sh …`. The script then signs with Developer ID, notarizes and
+  staples automatically.
 
 ## Licence
 

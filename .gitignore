@@ -11,3 +11,5 @@ xcuserdata/
 .DS_Store
 # your Apple Development team, never committed
 Local.xcconfig
+# release output (scripts/release.sh)
+dist/

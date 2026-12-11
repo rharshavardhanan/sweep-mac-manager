@@ -11,6 +11,10 @@ enum SweepSettings {
     static let lowDiskKey = "SweepLowDiskGB"
     static let notificationsKey = "SweepNotifications"
     static let weeklyKey = "SweepWeeklyReminder"
+    /// Set once the first-run welcome is finished or skipped; it never shows again after that.
+    static let welcomeDoneKey = "SweepWelcomeDone"
+    /// The welcome's current step, kept because granting Full Disk Access quits and reopens Sweep.
+    static let welcomeStepKey = "SweepWelcomeStep"
 
     /// Called once at launch, before anything reads a setting. Dry run starts on (README, Safety model), except in a
     /// Debug fixture, which exists to be cleaned for real.

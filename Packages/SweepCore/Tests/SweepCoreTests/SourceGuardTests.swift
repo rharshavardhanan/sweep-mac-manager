@@ -63,6 +63,12 @@ struct SourceGuardTests {
         #expect(found.isEmpty, "Network calls outside NetworkGate/: \(found)")
     }
 
+    /// Sparkle makes its own requests (update checks the user turned on), so it is the one other network door, kept in one folder.
+    @Test func sparkleOnlyInUpdates() throws {
+        let found = try Self.offenders(matching: "import " + "Sparkle", outside: "Sweep/Updates/")
+        #expect(found.isEmpty, "Sparkle used outside Sweep/Updates/: \(found)")
+    }
+
     /// `pluginkit -e` changes which plug-ins macOS uses; only PluginSwitch may build it (journaled, a dry run while Dry run is on).
     @Test func pluginkitEnableOnlyInPluginSwitch() throws {
         let found = try Self.offenders(matching: "\"-" + "e\"", outside: "Packages/SweepCore/Sources/SweepCore/Apps/PluginSwitch.swift")

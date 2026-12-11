@@ -190,8 +190,9 @@ private struct NetworkSettings: View {
                 ForEach(NetworkGate.Feature.allCases, id: \.self) { feature in
                     NetworkToggle(feature: feature)
                 }
+                UpdatesToggle()
             } footer: {
-                Text("Each starts off. With all three off, Sweep never connects to the internet. It never uploads a file.")
+                Text("Each starts off. With all of them off, Sweep never connects to the internet. It never uploads a file.")
                     .foregroundStyle(.readableSecondary)
             }
         }

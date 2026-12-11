@@ -32,6 +32,7 @@ struct SweepApp: App {
         }
         .defaultSize(width: 1_280, height: 840)
         .windowToolbarStyle(.unified)
+        .commands { CheckForUpdatesCommand() }
 
         Settings {
             SettingsView(cleanup: cleanup)
