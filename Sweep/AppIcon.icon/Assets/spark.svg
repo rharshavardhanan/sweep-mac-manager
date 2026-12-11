@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Four-point sparkle in the ring's gap: centre (705,319), half-size 110, concave sides (control factor 0.18). -->
+  <path d="M 705 209 Q 724.8 299.2 815 319 Q 724.8 338.8 705 429 Q 685.2 338.8 595 319 Q 685.2 299.2 705 209 Z" fill="#FFFFFF"/>
+</svg>

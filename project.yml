@@ -1,0 +1,89 @@
+name: Sweep
+options:
+  bundleIdPrefix: io.github.rharshavardhanan
+  deploymentTarget:
+    macOS: "26.0"
+  developmentLanguage: en
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "Apple Development"
+    PROVISIONING_PROFILE_SPECIFIER: ""
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_APP_SANDBOX: NO
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  SweepCore:
+    path: Packages/SweepCore
+targets:
+  Sweep:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sweep
+      # The helper's launchd plist, where SMAppService.daemon looks for it.
+      - path: SweepHelper/io.github.rharshavardhanan.Sweep.Helper.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchDaemons
+    dependencies:
+      - package: SweepCore
+      # The helper sits next to Sweep's own executable, in Contents/MacOS.
+      - target: SweepHelper
+        copy:
+          destination: executables
+    entitlements:
+      path: Sweep/Sweep.entitlements
+      properties:
+        # Hardened Runtime blocks Photos access without this (read only in Phase 5).
+        com.apple.security.personal-information.photos-library: true
+    settings:
+      base:
+        PRODUCT_NAME: Sweep
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.rharshavardhanan.Sweep
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleDisplayName: Sweep
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Sweep looks for photos that are almost the same, on this Mac only. It reads your library to compare pictures and never changes it."
+    scheme:
+      testTargets:
+        - SweepUITests
+  SweepHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - path: SweepHelper
+        excludes:
+          - "*.plist"
+    dependencies:
+      - package: SweepCore
+    settings:
+      base:
+        PRODUCT_NAME: SweepHelper
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.rharshavardhanan.Sweep.Helper
+        GENERATE_INFOPLIST_FILE: YES
+        # A tool has no bundle: its Info.plist goes inside the binary, so the signature carries the identifier.
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        SKIP_INSTALL: YES
+  SweepUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: SweepUITests
+    dependencies:
+      - target: Sweep
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.rharshavardhanan.SweepUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Sweep

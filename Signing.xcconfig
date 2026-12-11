@@ -1,0 +1,8 @@
+// Sweep and its helper must be signed by your own Apple Development team, the same one every build, or macOS
+// forgets Full Disk Access after each rebuild. Create Local.xcconfig next to this file (it is gitignored) with:
+//
+//     DEVELOPMENT_TEAM = ABCDE12345
+//
+// using your Team ID (see README). Xcode will not sign Sweep without it.
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"

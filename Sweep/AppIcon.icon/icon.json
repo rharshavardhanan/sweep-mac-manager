@@ -1,0 +1,28 @@
+{
+  "fill" : {
+    "automatic-gradient" : "extended-srgb:0.26000,0.42000,0.98000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "spark.svg",
+          "name" : "spark"
+        }
+      ]
+    },
+    {
+      "layers" : [
+        {
+          "image-name" : "ring.svg",
+          "name" : "ring"
+        }
+      ]
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}

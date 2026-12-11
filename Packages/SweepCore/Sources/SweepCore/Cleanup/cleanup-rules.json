@@ -1,0 +1,544 @@
+{
+  "version": 2,
+  "knownOwners": {
+    "Google": "com.google.Chrome",
+    "BraveSoftware": "com.brave.Browser",
+    "Docker Desktop": "com.docker.docker",
+    "Raycast Content Indexer": "com.raycast.macos",
+    "Clop": "com.lowtechguys.Clop"
+  },
+  "rules": [
+    {
+      "id": "user-caches",
+      "title": "App caches",
+      "why": "Apps keep copies of things they downloaded or worked out, so they can show them faster next time. An app rebuilds its cache when it needs it. Sweep ticks a cache only when it knows which app owns it and that app isn't open.",
+      "paths": [
+        "~/Library/Caches/*"
+      ],
+      "safety": "safe",
+      "reviewUnlessKnownOwner": true,
+      "regenerates": true,
+      "owner": "fromName"
+    },
+    {
+      "id": "playwright-browsers",
+      "title": "Playwright browsers",
+      "why": "Copies of Chromium, Firefox and WebKit that Playwright downloaded for automated browser tests. They don't come back by themselves: run `npx playwright install` in a project that needs them.",
+      "paths": [
+        "~/Library/Caches/ms-playwright/*"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "swiftpm-cache",
+      "title": "Swift package cache",
+      "why": "Copies of Swift packages that Xcode and the swift tool downloaded. They are fetched again the next time a project needs them.",
+      "paths": [
+        "~/Library/Caches/org.swift.swiftpm/*"
+      ],
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "user-logs",
+      "title": "App logs",
+      "why": "Text records apps write about what they did, mostly for their developers. Apps start new logs whenever they need to. A log is left alone while the app that writes it is open.",
+      "paths": [
+        "~/Library/Logs/*"
+      ],
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "fromName"
+    },
+    {
+      "id": "diagnostic-reports",
+      "title": "Old crash reports",
+      "why": "Reports macOS wrote when an app crashed or hung. Reports older than 30 days have already been offered to Apple and the app's developer.",
+      "paths": [
+        "~/Library/Logs/DiagnosticReports/*"
+      ],
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false,
+      "olderThanDays": 30,
+      "filesOnly": true
+    },
+    {
+      "id": "xcode-derived-data",
+      "title": "Xcode build files",
+      "why": "Intermediate files Xcode makes while building and indexing projects. Xcode rebuilds them on the next build, which then takes a little longer.",
+      "paths": [
+        "~/Library/Developer/Xcode/DerivedData/*"
+      ],
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.apple.dt.Xcode"
+    },
+    {
+      "id": "xcode-archives",
+      "title": "Xcode archives",
+      "why": "Builds you archived to share or submit. They hold the symbols that turn crash reports from those builds into readable code, so keep the ones for versions people still use.",
+      "paths": [
+        "~/Library/Developer/Xcode/Archives/*"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "xcode-device-support",
+      "title": "Device support files",
+      "why": "Debugging symbols Xcode copies from each iPhone, iPad, Apple Watch, Apple TV or Mac you develop on. Xcode copies them again the next time you connect that device.",
+      "paths": [
+        "~/Library/Developer/Xcode/iOS DeviceSupport/*",
+        "~/Library/Developer/Xcode/watchOS DeviceSupport/*",
+        "~/Library/Developer/Xcode/tvOS DeviceSupport/*",
+        "~/Library/Developer/Xcode/macOS DeviceSupport/*"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "gradle-caches",
+      "title": "Gradle caches",
+      "why": "Libraries and Gradle versions downloaded for Java and Android builds. Gradle downloads them again when a build needs them.",
+      "paths": [
+        "~/.gradle/caches/*",
+        "~/.gradle/wrapper/dists/*"
+      ],
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "android-avd",
+      "title": "Android emulators",
+      "why": "Virtual Android devices. Each holds that emulator's own apps and data, which are lost when it is removed.",
+      "paths": [
+        "~/.android/avd/*"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "mail-downloads",
+      "title": "Mail attachments you opened",
+      "why": "Copies Mail saved when you opened an attachment. The original stays in its message, so Mail can save it again. Left alone while Mail is open.",
+      "paths": [
+        "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads/*"
+      ],
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.apple.mail"
+    },
+    {
+      "id": "torch-hub",
+      "title": "PyTorch downloads",
+      "why": "Models and weights PyTorch downloaded. They can be large and slow to download again, so check that no project still needs them.",
+      "paths": [
+        "~/.cache/torch/hub/*"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "huggingface-hub",
+      "title": "Hugging Face downloads",
+      "why": "Models and datasets the Hugging Face libraries downloaded. They can be large and slow to download again, so check that no project still needs them.",
+      "paths": [
+        "~/.cache/huggingface/hub/*"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "keras-downloads",
+      "title": "Keras downloads",
+      "why": "Models and datasets Keras downloaded. Your Keras settings file (keras.json) is never included.",
+      "paths": [
+        "~/.keras/models/*",
+        "~/.keras/datasets/*"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "old-temp-files",
+      "title": "Old temporary files",
+      "why": "Files apps put in your private temporary folder and haven't touched for 7 days. macOS clears this folder too, but only when it restarts.",
+      "paths": [
+        "$TMPDIR/*"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false,
+      "olderThanDays": 7
+    },
+    {
+      "id": "homebrew",
+      "title": "Homebrew downloads",
+      "why": "Installers and old versions kept by Homebrew.",
+      "paths": [
+        "~/Library/Caches/Homebrew"
+      ],
+      "tool": "brew cleanup --prune=all",
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "npm",
+      "title": "npm cache",
+      "why": "Packages npm downloaded.",
+      "paths": [
+        "~/.npm/_cacache"
+      ],
+      "tool": "npm cache clean --force",
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "pnpm",
+      "title": "pnpm store",
+      "why": "Packages pnpm keeps once and links into projects.",
+      "paths": [
+        "~/Library/pnpm/store"
+      ],
+      "tool": "pnpm store prune",
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "yarn",
+      "title": "Yarn cache",
+      "why": "Packages Yarn downloaded.",
+      "paths": [
+        "~/Library/Caches/Yarn"
+      ],
+      "tool": "yarn cache clean",
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "pip",
+      "title": "pip cache",
+      "why": "Python packages pip downloaded.",
+      "paths": [
+        "~/Library/Caches/pip"
+      ],
+      "tool": "pip cache purge",
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "uv",
+      "title": "uv cache",
+      "why": "Python packages and interpreters uv downloaded.",
+      "paths": [
+        "~/.cache/uv"
+      ],
+      "tool": "uv cache clean",
+      "safety": "safe",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "simulators",
+      "title": "Unavailable simulators",
+      "why": "Simulators for runtimes Xcode no longer has.",
+      "paths": [
+        "~/Library/Developer/CoreSimulator/Devices"
+      ],
+      "tool": "xcrun simctl delete unavailable",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "docker",
+      "title": "Docker",
+      "why": "Unused containers, images and build cache inside Docker's disk.",
+      "paths": [
+        "~/Library/Containers/com.docker.docker"
+      ],
+      "tool": "docker system prune",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "ollama",
+      "title": "Ollama models",
+      "why": "Local AI models. Models share files, so each is removed by name.",
+      "paths": [
+        "~/.ollama/models"
+      ],
+      "tool": "ollama rm <model>",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "large-old",
+      "title": "Large & old files",
+      "search": true,
+      "paths": [],
+      "why": "Big files you haven't opened for months. Sweep only lists them: a file you rarely open can still be your only copy, so look at each one first.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "download",
+      "title": "Downloads",
+      "search": true,
+      "paths": [],
+      "why": "Things you downloaded. An installer for an app you already have is usually safe to remove; anything else may be your only copy, so check before removing it.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "duplicate",
+      "title": "Duplicate files",
+      "search": true,
+      "paths": [],
+      "why": "Files with exactly the same bytes as another file. Sweep keeps one copy of each, and never ticks a copy inside Photos, iCloud Drive or a Git project.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "similar-image",
+      "title": "Similar photos",
+      "search": true,
+      "paths": [],
+      "why": "Pictures that look almost the same, like a burst or a re-saved copy. Sweep suggests keeping the largest, sharpest one; look at them before removing the rest.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "old-node-modules",
+      "title": "Old node_modules",
+      "search": true,
+      "paths": [],
+      "why": "Packages a JavaScript project downloaded. They come back with npm, pnpm or yarn install the next time you work on the project. Listed only for projects untouched for 3 months.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "old-pycache",
+      "title": "Old __pycache__",
+      "search": true,
+      "paths": [],
+      "why": "Compiled Python files that Python writes again the next time the code runs. Listed only for projects untouched for 3 months.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true
+    },
+    {
+      "id": "old-virtualenv",
+      "title": "Old virtual environments",
+      "search": true,
+      "paths": [],
+      "why": "A Python environment inside a project, rebuilt with uv sync or pip install from the project's own files. Listed only for projects untouched for 3 months, and never an environment that isn't inside a project.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "clone-replace",
+      "title": "Replaced with a clone",
+      "search": true,
+      "paths": [],
+      "why": "A duplicate swapped for an APFS clone of the copy you kept: it opens the same but shares the kept copy's space. Restore puts the original file back.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "app-bundle",
+      "title": "Apps",
+      "search": true,
+      "paths": [],
+      "why": "The app itself. Sweep moves it whole to the Trash, never part of it, and never an app made by Apple or one that is open.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "app-leftover",
+      "title": "App support files",
+      "search": true,
+      "paths": [],
+      "why": "Settings, caches and data named exactly after the app's bundle ID, or an app group only it uses. Without the app they do nothing; with Reset, the app starts fresh.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "app-maybe-leftover",
+      "title": "Might belong to the app",
+      "search": true,
+      "paths": [],
+      "why": "A folder named after the app's name, not its bundle ID, so another app could use the same name. Look inside before ticking it.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "orphan-leftover",
+      "title": "Leftovers of deleted apps",
+      "search": true,
+      "paths": [],
+      "why": "Named after an app that isn't installed any more. Check the name: an app you reinstall later would start fresh without it.",
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": false
+    },
+    {
+      "id": "privacy-safari-history",
+      "title": "Safari history",
+      "why": "The list of sites you visited in Safari. Safari starts a new, empty one; if Safari syncs with iCloud, other devices may send some back. Quit Safari first: Sweep skips it while it's open.",
+      "paths": [
+        "~/Library/Safari/History.db",
+        "~/Library/Safari/History.db-wal",
+        "~/Library/Safari/History.db-shm"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.apple.Safari",
+      "category": "privacy"
+    },
+    {
+      "id": "privacy-safari-cookies",
+      "title": "Safari cookies",
+      "why": "Remembers that you're signed in to sites. Removing it signs you out of every site in Safari, and sites forget your settings. Quit Safari first.",
+      "paths": [
+        "~/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"
+      ],
+      "safety": "careful",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.apple.Safari",
+      "category": "privacy"
+    },
+    {
+      "id": "privacy-chrome-history",
+      "title": "Chrome history",
+      "why": "The list of sites you visited and the downloads list. Chrome starts a new, empty one. Quit Chrome first: Sweep skips it while it's open. Only your first Chrome profile is covered.",
+      "paths": [
+        "~/Library/Application Support/Google/Chrome/Default/History",
+        "~/Library/Application Support/Google/Chrome/Default/History-journal"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.google.Chrome",
+      "category": "privacy"
+    },
+    {
+      "id": "privacy-chrome-cookies",
+      "title": "Chrome cookies",
+      "why": "Remembers that you're signed in to sites. Removing it signs you out of every site in Chrome, and sites forget your settings. Quit Chrome first.",
+      "paths": [
+        "~/Library/Application Support/Google/Chrome/Default/Cookies",
+        "~/Library/Application Support/Google/Chrome/Default/Cookies-journal"
+      ],
+      "safety": "careful",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.google.Chrome",
+      "category": "privacy"
+    },
+    {
+      "id": "privacy-brave-history",
+      "title": "Brave history",
+      "why": "The list of sites you visited and the downloads list. Brave starts a new, empty one. Quit Brave first: Sweep skips it while it's open. Only your first Brave profile is covered.",
+      "paths": [
+        "~/Library/Application Support/BraveSoftware/Brave-Browser/Default/History",
+        "~/Library/Application Support/BraveSoftware/Brave-Browser/Default/History-journal"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.brave.Browser",
+      "category": "privacy"
+    },
+    {
+      "id": "privacy-brave-cookies",
+      "title": "Brave cookies",
+      "why": "Remembers that you're signed in to sites. Removing it signs you out of every site in Brave, and sites forget your settings. Quit Brave first.",
+      "paths": [
+        "~/Library/Application Support/BraveSoftware/Brave-Browser/Default/Cookies",
+        "~/Library/Application Support/BraveSoftware/Brave-Browser/Default/Cookies-journal"
+      ],
+      "safety": "careful",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.brave.Browser",
+      "category": "privacy"
+    },
+    {
+      "id": "privacy-edge-history",
+      "title": "Edge history",
+      "why": "The list of sites you visited and the downloads list. Edge starts a new, empty one. Quit Edge first: Sweep skips it while it's open. Only your first Edge profile is covered.",
+      "paths": [
+        "~/Library/Application Support/Microsoft Edge/Default/History",
+        "~/Library/Application Support/Microsoft Edge/Default/History-journal"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.microsoft.edgemac",
+      "category": "privacy"
+    },
+    {
+      "id": "privacy-edge-cookies",
+      "title": "Edge cookies",
+      "why": "Remembers that you're signed in to sites. Removing it signs you out of every site in Edge, and sites forget your settings. Quit Edge first.",
+      "paths": [
+        "~/Library/Application Support/Microsoft Edge/Default/Cookies",
+        "~/Library/Application Support/Microsoft Edge/Default/Cookies-journal"
+      ],
+      "safety": "careful",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "owner": "com.microsoft.edgemac",
+      "category": "privacy"
+    },
+    {
+      "id": "privacy-recent-items",
+      "title": "Recent items",
+      "why": "The Recent Documents, Apps and Servers lists in the Apple menu and in each app's File › Open Recent. macOS starts new lists as you open things.",
+      "paths": [
+        "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/*",
+        "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.RecentApplications.sfl3",
+        "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.RecentDocuments.sfl3",
+        "~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.RecentServers.sfl3"
+      ],
+      "safety": "review",
+      "reviewUnlessKnownOwner": false,
+      "regenerates": true,
+      "category": "privacy"
+    }
+  ]
+}

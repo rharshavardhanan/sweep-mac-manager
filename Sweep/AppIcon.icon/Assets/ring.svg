@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Storage ring as one filled outline (no stroke, so the glass renderer has no implicit closing edge).
+       Centre (512,512); outer radius 330, inner 216 (centreline 273, width 114); 260° from 5° clockwise to 265°,
+       leaving a 100° gap at the upper right; round caps of radius 57 at both ends. -->
+  <path d="M 840.74 540.76
+           A 330 330 0 1 1 483.24 183.26
+           A 57 57 0 0 1 493.17 296.82
+           A 216 216 0 1 0 727.18 530.83
+           A 57 57 0 0 1 840.74 540.76 Z" fill="#FFFFFF"/>
+</svg>
