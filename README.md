@@ -22,14 +22,29 @@ runs entirely on your Mac: no account, no analytics, and no network unless you t
 
 ## Install
 
-1. Download `Sweep-<version>.dmg` from [Releases](../../releases/latest) and open it.
-2. Drag **Sweep** onto **Applications**.
-3. Open Sweep from Applications. The first time, macOS says it can't check Sweep for malicious software, because
-   releases are not yet notarized by Apple. Click **Done**, then open **System Settings › Privacy & Security**,
-   scroll to the message about Sweep, click **Open Anyway**, and confirm with your password. You do this once.
-4. A short welcome follows: your disk at a glance, Full Disk Access, and a first Smart Care scan.
+You need macOS 26 or later on an Apple silicon Mac. Nothing else: no Xcode, no Terminal, no account.
 
-Prefer to build it yourself? See Requirements and Build below.
+1. Download **`Sweep-<version>.dmg`** from [Releases](../../releases/latest) and open it.
+2. Drag **Sweep** onto **Applications**.
+3. Open Sweep from Applications. The first time, macOS stops it, because Sweep is signed but not yet notarized by
+   Apple. That is expected. Click **Done**:
+
+   <img src="docs/images/install-1-not-opened.svg" width="640" alt="macOS says “Sweep.app” Not Opened. Click Done.">
+
+4. Open **System Settings › Privacy & Security** and scroll down to **Security**. Next to “Sweep.app” was blocked,
+   click **Open Anyway**, then confirm with Touch ID or your password:
+
+   <img src="docs/images/install-2-open-anyway.svg" width="640" alt="Privacy & Security, Security section: click Open Anyway next to “Sweep.app” was blocked to protect your Mac.">
+
+   You do this once. After that Sweep opens like any other app, and its own updates never ask again.
+5. Sweep's welcome takes about a minute: a look at the app, your disk, what Sweep promises never to do, and one
+   switch (Full Disk Access) that the welcome opens for you.
+
+To clean, open **Smart Care**, let it scan, and press **Clean**. You see the full list first, and everything goes to
+the Trash, so you can put it back. Sweep starts in **Dry run**, which only shows what it would do; turn that off in
+**Settings › Safety** when you're ready.
+
+The pictures above are drawings of the macOS screens, so they may differ slightly from your version of macOS.
 
 ## Updates
 
@@ -44,14 +59,18 @@ in the welcome's last step or in Settings › Network, or choose **Sweep › Che
   is not marked as downloaded from the internet the way a browser download is.
 - Builds made from source have no update feed, so they never check.
 
-## Requirements
+## Build it yourself
+
+You don't need anything in this section to use Sweep; it is for building from source.
+
+### Requirements
 
 - macOS 26 or later, Apple silicon
 - Xcode 27 or later
 - XcodeGen: `brew install xcodegen`
 - An Apple Development certificate. A free Personal Team is enough.
 
-## Signing (one-time)
+### Signing (one-time)
 
 Sweep must be signed with the same certificate on every build, or macOS forgets its Full Disk Access after each
 rebuild. The helper also only talks to a Sweep signed by the same team as itself.
@@ -73,7 +92,7 @@ rebuild. The helper also only talks to a Sweep signed by the same team as itself
 The bundle ID is `io.github.rharshavardhanan.Sweep`. Change `bundleIdPrefix` in `project.yml`, and the IDs in
 `HelperOperation.swift` and the helper's plist, if you want your own.
 
-## Build and run
+### Build and run
 
 ```bash
 xcodegen generate        # after adding or removing any source file

@@ -17,6 +17,8 @@ struct SmartCareView: View {
     @Binding var startScan: Bool
     @Environment(\.sweepReduceMotion) private var reduceMotion
     @Environment(\.sweepReduceTransparency) private var reduceTransparency
+    /// The one-button clean: opens the shared Review sheet with the safe items already ticked.
+    @State private var reviewing = false
     #if DEBUG
     @State private var autoStarted = false
     #endif
@@ -33,6 +35,9 @@ struct SmartCareView: View {
                             .keyboardShortcut("r")
                     }
                 }
+            }
+            .sheet(isPresented: $reviewing, onDismiss: { Task { await cleanup.finishRun() } }) {
+                ReviewSheet(model: cleanup)
             }
             .task { await overview.refreshQuick() }
             .task {
@@ -229,207 +234,265 @@ struct SmartCareView: View {
 
     // MARK: After a scan
 
+    /// The results read at a glance: the one-button clean and the disk on top, then one tile per module. Every tile
+    /// is a button to its page; nothing here changes a file.
     private func results(_ report: DiskReport) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Grid(horizontalSpacing: 14, verticalSpacing: 14) {
-                    GridRow { storageCard(report); cleanupCard }
-                    GridRow { protectionCard; performanceCard }
-                    GridRow { clutterCard; developerCard(report) }
-                    GridRow { applicationsCard; Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
+            VStack(spacing: 14) {
+                cleanHero
+                // Six tiles: three across in a normal window, two when it's narrow.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 14)], spacing: 14) {
+                    storageTile(report)
+                    protectionTile
+                    performanceTile
+                    clutterTile
+                    developerTile(report)
+                    applicationsTile
                 }
             }
-            .frame(maxWidth: 1_320)
+            .frame(maxWidth: 1_200)
             .padding(24)
             .frame(maxWidth: .infinity)
         }
     }
 
-    private func storageCard(_ report: DiskReport) -> some View {
-        let capacity = report.container.capacity, free = report.container.free
-        return ResultCard(title: "Storage", symbol: "internaldrive", accent: SidebarItem.spaceLens.accent,
-                          finding: "\((capacity - free).bytesText) used", detail: "\(free.bytesText) free of \(capacity.bytesText)",
-                          action: "Open Space Lens", perform: { selection = .spaceLens }) {
-            ForEach(DiskReport.SegmentKind.displayOrder.filter { report.segment($0) > 0 }, id: \.self) { kind in
-                DetailRow(kind.title, report.segment(kind).bytesText)
-            }
-        }
-    }
-
-    /// Cleanup's own scan, the same numbers as the Cleanup page.
-    @ViewBuilder private var cleanupCard: some View {
-        let items = cleanup.result?.items ?? []
-        let found = items.reduce(0) { $0 + $1.bytes }
-        // One row per rule, largest first.
-        let rules = Dictionary(grouping: items, by: \.rule.title).map { ($0.key, $0.value.reduce(0) { $0 + $1.bytes }) }
-            .sorted { $0.1 > $1.1 }
-        ResultCard(title: "Cleanup", symbol: SidebarItem.cleanup.systemImage, accent: SidebarItem.cleanup.accent,
-                   finding: cleanup.result.map { "\($0.preselectedBytes.bytesText) ticked to clean" } ?? "Checking…",
-                   detail: cleanup.result == nil ? nil : "\(found.bytesText) found in \(items.count.formatted()) items. The rest is for you to review.",
-                   action: "Review in Cleanup", perform: { selection = .cleanup }) {
-            ForEach(rules, id: \.0) { DetailRow($0.0, $0.1.bytesText) }
-        }
-    }
-
-    @ViewBuilder private var protectionCard: some View {
-        let security = overview.quick?.security
-        let checks: [(String, SecurityStatus.State)] = security.map {
-            [("System Integrity Protection", $0.systemIntegrity), ("Gatekeeper", $0.gatekeeper),
-             ("FileVault disk encryption", $0.fileVault), ("Firewall", $0.firewall)]
-        } ?? []
-        let on = checks.count(where: { $0.1 == .on })
-        let threats = protection.isCheckingMalware ? nil : protection.findings?.count
-        ResultCard(title: "Protection", symbol: SidebarItem.protection.systemImage, accent: SidebarItem.protection.accent,
-                   finding: threats.map { $0 == 0 ? "No known malware" : $0 == 1 ? "1 threat found" : "\($0) threats found" }
-                       ?? (checks.isEmpty ? "Checking…" : "Checking for malware…"),
-                   detail: checks.isEmpty ? nil : on == 4 ? "All 4 macOS protections on" : "\(on) of 4 macOS protections on",
-                   action: "Review in Protection", perform: { selection = .protection }) {
-            if let summary = protection.malwareSummary, !protection.isCheckingMalware {
-                DetailRow("Quick malware check", "\(summary.scanned.formatted()) files")
-            }
-            ForEach(checks, id: \.0) { DetailRow($0.0, $0.1.word) }
-        }
-    }
-
-    @ViewBuilder private var performanceCard: some View {
-        let used = overview.memoryUsed.last
-        let quick = overview.quick
-        ResultCard(title: "Performance", symbol: SidebarItem.performance.systemImage, accent: SidebarItem.performance.accent,
-                   finding: used.map { "\($0)% memory in use" } ?? "Checking…",
-                   detail: quick.map { "\($0.launchItems) background items start with your Mac" },
-                   action: "Review Login Items", perform: { selection = .performance }) {
-            if let pressure = overview.pressure { DetailRow("Memory pressure", pressure.word.capitalized) }
-            if let top = overview.topProcess {
-                DetailRow("Busiest process", "\(top.name), \(top.cpuPercent.formatted(.number.precision(.fractionLength(0))))% CPU")
-            }
-            if let battery = quick?.battery {
-                DetailRow("Battery maximum capacity", "\(battery.maximumCapacityPercent)%")
-                DetailRow("Battery cycles", battery.designCycleCount.map { "\(battery.cycleCount) of \($0.formatted())" } ?? "\(battery.cycleCount)")
-            }
-            if let quick { DetailRow("Background items", quick.launchItems.formatted()) }
-        }
-    }
-
-    /// The Applications page's own numbers.
-    @ViewBuilder private var applicationsCard: some View {
-        let orphans = applications.orphans
-        ResultCard(title: "Applications", symbol: SidebarItem.applications.systemImage, accent: SidebarItem.applications.accent,
-                   finding: applications.apps.map { "\($0.count) apps" } ?? "Checking…",
-                   detail: applications.unusedCount.map { "\($0) not opened for 6 months" },
-                   action: "Review Apps", perform: { applications.tab = .apps; selection = .applications }) {
-            if let updates = applications.updateCount { DetailRow("Updates found", updates.formatted()) }
-            if let orphans {
-                DetailRow("Leftovers of deleted apps", orphans.isEmpty ? "None"
-                          : "\(orphans.reduce(0) { $0 + $1.bytes }.bytesText) from \(orphans.count)")
-            }
-        }
-    }
-
-    @ViewBuilder private var clutterCard: some View {
-        let files = clutter.largeOld
-        let total = files?.reduce(0) { $0 + $1.item.bytes } ?? 0
-        ResultCard(title: "My Clutter", symbol: SidebarItem.myClutter.systemImage, accent: SidebarItem.myClutter.accent,
-                   finding: files.map { $0.isEmpty ? "No large, old files" : "\(total.bytesText) in large, old files" } ?? "Checking…",
-                   detail: "Files \(clutter.largeOldRule)",
-                   action: "Review Files", perform: { selection = .myClutter }) {
-            if let files, !files.isEmpty {
-                ForEach(files.prefix(5)) { DetailRow($0.item.name, $0.item.bytes.bytesText) }
-            }
-            if let groups = clutter.duplicates {
-                DetailRow("Duplicates", groups.isEmpty ? "None found"
-                          : "\((clutter.duplicatesBack ?? 0).bytesText) in \(groups.count.formatted()) sets")
-            }
-            if files?.isEmpty ?? false, clutter.duplicates?.isEmpty ?? false {
-                Text("Nothing to review.").font(.callout).foregroundStyle(.readableSecondary)
-            }
-        }
-    }
-
-    private func developerCard(_ report: DiskReport) -> some View {
-        let found = DeveloperJunk.measure(in: report.home)
-        let total = found.reduce(0) { $0 + $1.bytes }
-        return ResultCard(title: "Developer junk", symbol: "hammer", accent: SidebarItem.cleanup.accent,
-                          finding: found.isEmpty ? "None found" : "\(total.bytesText) to review",
-                          detail: found.isEmpty ? nil : "Build caches, simulators, package caches and models in \(found.count) places. Each tool cleans its own cache: Cleanup shows the command.",
-                          action: "Open Cleanup", perform: { selection = .cleanup }) {
-            ForEach(found, id: \.item.id) { DetailRow($0.item.title, $0.bytes.bytesText) }
-        }
-    }
-}
-
-/// One module's results: its main finding, a Review list of the details, and its action.
-private struct ResultCard<Details: View>: View {
-    let title: String
-    let symbol: String
-    let accent: Color
-    let finding: String
-    var detail: String?
-    let action: String
-    /// The phase that brings the action, or nil when it works today.
-    var phase: Int?
-    var perform: () -> Void = {}
-    @ViewBuilder let details: Details
-    @State private var expanded = startExpanded()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label {
-                Text(title)
-            } icon: {
-                Image(systemName: symbol).foregroundStyle(accent)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.readableSecondary)
-            Text(finding)
-                .font(.title2.weight(.semibold))
-                .monospacedDigit()
-            if let detail {
-                Text(detail).font(.callout).foregroundStyle(.readableSecondary)
-            }
-            DisclosureGroup("Review", isExpanded: $expanded) {
-                VStack(alignment: .leading, spacing: 6) { details }
-                    .padding(.top, 6)
+    /// The big button: everything Sweep is sure about (caches, logs and leftovers that rebuild themselves), cleaned in
+    /// one go. It opens the same Review sheet as the Cleanup page, so the user still sees the list before anything
+    /// moves, and it all goes to the Trash (or is only previewed while Dry run is on).
+    private var cleanHero: some View {
+        let ticked = cleanup.selectedBytes
+        let found = cleanup.result?.items.reduce(0) { $0 + $1.bytes } ?? 0
+        return HStack(alignment: .center, spacing: 22) {
+            ScanOrb(moving: cleanup.result == nil)
+                .frame(width: 76, height: 76)
+            VStack(alignment: .leading, spacing: 4) {
+                if cleanup.result == nil {
+                    Text("Looking for junk…").font(.title.bold())
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(ticked > 0 ? ticked.bytesText : "All clear")
+                            .font(.system(size: 46, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                        Text(ticked > 0 ? "of junk is ready to clean" : "no junk Sweep is sure about")
+                            .font(.title3)
+                            .foregroundStyle(.readableSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+                Text("Caches, logs and leftovers that apps rebuild on their own. You see the list first, and it all goes to the Trash.")
+                    .foregroundStyle(.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 16) {
+                    if ticked > 0, !SweepSettings.realRuns {
+                        Label(SweepSettings.previewNote, systemImage: "eye")
+                            .foregroundStyle(.readableSecondary)
+                    }
+                    if found > ticked {
+                        Button("Review all \(found.bytesText) in Cleanup") { selection = .cleanup }
+                            .buttonStyle(.link)
+                    }
+                }
+                .font(.callout)
+                .padding(.top, 4)
             }
             Spacer(minLength: 0)
-            HStack(spacing: 10) {
-                Button(action, action: perform)
-                    .disabled(phase != nil)
-                if let phase {
-                    Text("Arrives in Phase \(phase)").font(.caption).foregroundStyle(.readableSecondary)
-                }
+            Button { reviewing = true } label: {
+                Label("Clean", systemImage: "sparkles")
+                    .font(.title3.weight(.semibold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 4)
             }
+            .prominentButton(solid: reduceTransparency)
+            .tint(SidebarItem.cleanup.accent)
+            .controlSize(.extraLarge)
+            .keyboardShortcut(.defaultAction)
+            .disabled(ticked == 0 || cleanup.isScanning)
+            .help("Review the ticked items, then move them to the Trash")
+            .accessibilityLabel(ticked > 0 ? "Clean \(ticked.bytesText)" : "Clean")
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.fill.quaternary, in: .rect(cornerRadius: 22, style: .continuous))
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(.fill.quaternary, in: .rect(cornerRadius: 16, style: .continuous))
+    }
+
+    private func storageTile(_ report: DiskReport) -> some View {
+        let capacity = report.container.capacity, free = report.container.free
+        let used = capacity - free
+        let fraction = capacity > 0 ? Double(used) / Double(capacity) : 0
+        return ResultTile(symbol: "internaldrive", accent: SidebarItem.spaceLens.accent, title: "Storage",
+                    value: used.bytesText, caption: "used of \(capacity.bytesText)",
+                    detail: "\(free.bytesText) free. See what fills it in Space Lens.",
+                    open: { selection = .spaceLens }) {
+            CapacityBar(fraction: fraction, tint: SidebarItem.spaceLens.accent)
+        }
+    }
+
+    @ViewBuilder private var protectionTile: some View {
+        let security = overview.quick?.security
+        let states = security.map { [$0.systemIntegrity, $0.gatekeeper, $0.fileVault, $0.firewall] } ?? []
+        let on = states.count(where: { $0 == .on })
+        let threats = protection.isCheckingMalware ? nil : protection.findings?.count
+        ResultTile(symbol: SidebarItem.protection.systemImage, accent: SidebarItem.protection.accent, title: "Protection",
+             value: threats.map { $0 == 0 ? "None" : $0.formatted() },
+             caption: threats.map { $0 == 0 ? "known malware found" : $0 == 1 ? "threat to look at" : "threats to look at" }
+                 ?? "Checking for malware",
+             detail: states.isEmpty ? nil : on == 4 ? "All 4 macOS protections are on." : "\(on) of 4 macOS protections are on.",
+             attention: (threats ?? 0) > 0 || (!states.isEmpty && on < 4),
+             open: { selection = .protection })
+    }
+
+    @ViewBuilder private var performanceTile: some View {
+        let used = overview.memoryUsed.last
+        ResultTile(symbol: SidebarItem.performance.systemImage, accent: SidebarItem.performance.accent, title: "Performance",
+             value: used.map { "\($0)%" }, caption: used == nil ? "Checking" : "memory in use",
+             detail: overview.quick.map { "\($0.launchItems) background items start with your Mac." },
+             open: { selection = .performance })
+    }
+
+    @ViewBuilder private var clutterTile: some View {
+        let files = clutter.largeOld
+        let total = files?.reduce(0) { $0 + $1.item.bytes } ?? 0
+        let duplicates = clutter.duplicates.map { groups in
+            groups.isEmpty ? "No duplicates."
+                : "\((clutter.duplicatesBack ?? 0).bytesText) in \(groups.count == 1 ? "1 set" : "\(groups.count.formatted()) sets") of duplicates."
+        }
+        ResultTile(symbol: SidebarItem.myClutter.systemImage, accent: SidebarItem.myClutter.accent, title: "My Clutter",
+             value: files.map { $0.isEmpty ? "None" : total.bytesText },
+             caption: files == nil ? "Checking" : "in large, old files",
+             detail: duplicates ?? "Files \(clutter.largeOldRule).",
+             open: { selection = .myClutter })
+    }
+
+    private func developerTile(_ report: DiskReport) -> some View {
+        let found = DeveloperJunk.measure(in: report.home)
+        let total = found.reduce(0) { $0 + $1.bytes }
+        return ResultTile(symbol: "hammer", accent: SidebarItem.cleanup.accent, title: "Developer junk",
+                    value: found.isEmpty ? "None" : total.bytesText, caption: "in build and package caches",
+                    detail: found.isEmpty ? nil : "In \(found.count) places. Each tool cleans its own cache; Cleanup shows the command.",
+                    open: { selection = .cleanup })
+    }
+
+    @ViewBuilder private var applicationsTile: some View {
+        let updates = applications.updateCount
+        let unused = applications.unusedCount
+        let notes = [updates.map { $0 == 0 ? "Up to date" : $0 == 1 ? "1 update" : "\($0) updates" },
+                     unused.flatMap { $0 == 0 ? nil : "\($0) not opened for 6 months" }].compactMap(\.self)
+        ResultTile(symbol: SidebarItem.applications.systemImage, accent: SidebarItem.applications.accent, title: "Applications",
+             value: applications.apps.map { $0.count.formatted() }, caption: applications.apps == nil ? "Checking" : "apps",
+             detail: notes.isEmpty ? nil : notes.joined(separator: " · ") + ".",
+             open: { applications.tab = .apps; selection = .applications })
     }
 }
 
-/// Debug builds only: `-SweepSmartCareExpand YES` opens every Review list, for verification screenshots.
-private func startExpanded() -> Bool {
-    #if DEBUG
-    UserDefaults.standard.bool(forKey: "SweepSmartCareExpand")
-    #else
-    false
-    #endif
-}
-
-/// A name and its value on one line.
-private struct DetailRow: View {
-    let name: String
-    let value: String
-
-    init(_ name: String, _ value: String) {
-        self.name = name
-        self.value = value
-    }
+/// One module at a glance: its number, what the number counts, one line more. The whole tile opens its page.
+private struct ResultTile<Extra: View>: View {
+    let symbol: String
+    let accent: Color
+    let title: String
+    /// The big number, or nil while it is still being measured.
+    let value: String?
+    let caption: String
+    var detail: String?
+    /// Something here wants a look: the number turns orange.
+    var attention = false
+    let open: () -> Void
+    @ViewBuilder var extra: Extra
 
     var body: some View {
-        HStack {
-            Text(name).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 12)
-            Text(value).monospacedDigit().foregroundStyle(.readableSecondary)
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 34, height: 34)
+                        .background(accent.opacity(0.16), in: .circle)
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.readableSecondary)
+                    Spacer()
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.bottom, 14)
+                Group {
+                    if let value {
+                        Text(value)
+                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(attention ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    } else {
+                        ProgressView().controlSize(.small).frame(height: 41)
+                    }
+                }
+                Text(caption)
+                    .foregroundStyle(.readableSecondary)
+                extra.padding(.top, 10)
+                if let detail {
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.readableSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(.rect(cornerRadius: 16, style: .continuous))
         }
-        .font(.callout)
+        .buttonStyle(TileButtonStyle())
+        .accessibilityLabel(title)
+        .accessibilityValue([value ?? "Checking", caption, detail].compactMap(\.self).joined(separator: ", "))
+        .accessibilityHint("Opens \(title)")
+    }
+}
+
+extension ResultTile where Extra == EmptyView {
+    init(symbol: String, accent: Color, title: String, value: String?, caption: String, detail: String? = nil,
+         attention: Bool = false, open: @escaping () -> Void) {
+        self.init(symbol: symbol, accent: accent, title: title, value: value, caption: caption, detail: detail,
+                  attention: attention, open: open) { EmptyView() }
+    }
+}
+
+/// A tile's surface: lifts a little under the pointer and gives under a press. Reduce Motion keeps it still and only
+/// darkens the fill.
+private struct TileButtonStyle: ButtonStyle {
+    @Environment(\.sweepReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let lifted = hovering && !configuration.isPressed
+        configuration.label
+            .background(hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.fill.quaternary),
+                        in: .rect(cornerRadius: 16, style: .continuous))
+            .shadow(color: .black.opacity(lifted && !reduceMotion ? 0.10 : 0), radius: 12, y: 6)
+            .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.98 : lifted ? 1.01 : 1)
+            .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0.15), value: lifted)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+            .onHover { hovering = $0 }
+    }
+}
+
+/// How full the disk is, as one rounded bar.
+private struct CapacityBar: View {
+    let fraction: Double
+    let tint: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.fill.secondary)
+                Capsule().fill(tint.gradient).frame(width: max(8, proxy.size.width * min(max(fraction, 0), 1)))
+            }
+        }
+        .frame(height: 8)
+        .accessibilityHidden(true)
     }
 }

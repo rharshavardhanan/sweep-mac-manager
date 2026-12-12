@@ -7,10 +7,12 @@ import SweepCore
 struct CleanupView: View {
     let model: CleanupModel
     @State private var focus: Focus?
-    /// Groups the person opened or closed. The rest follow `opensByDefault`.
-    @State private var expanded: [String: Bool] = [:]
-    @State private var showInspector = true
+    /// The category shown on the right. Nil means the largest one.
+    @State private var category: Category?
+    /// The inspector starts closed: the items pane's header already says why a category is listed.
+    @State private var showInspector = false
     @State private var reviewing = false
+    @State private var quickLook: URL?
     #if DEBUG
     @MainActor private static var autoReviewed = false
     #endif
@@ -19,6 +21,12 @@ struct CleanupView: View {
     enum Focus: Hashable {
         case rule(String)
         case item(UUID)
+    }
+
+    /// One entry in the left pane: a rule's items, or the tools that clean their own caches.
+    enum Category: Hashable {
+        case rule(String)
+        case tools
     }
 
     /// One rule and what it found, in the rules file's order.
@@ -59,12 +67,13 @@ struct CleanupView: View {
             .sheet(isPresented: $reviewing, onDismiss: { Task { await model.finishRun() } }) {
                 ReviewSheet(model: model)
             }
+            .quickLookPreview($quickLook)
             .task { await model.scanIfNeeded() }
             #if DEBUG
             .onChange(of: model.scannedAt) {
                 // Items are ready here; the tool sizes may still be measuring.
                 if let rule = UserDefaults.standard.string(forKey: "SweepCleanupFocus") {
-                    expanded[rule] = true
+                    category = .rule(rule)
                     focus = .rule(rule)
                 }
                 // `-SweepCleanup review|dryrun|run` opens the review sheet once per launch, for screenshots and UI tests.
@@ -134,23 +143,77 @@ struct CleanupView: View {
         }
     }
 
+    /// The category on the right: the one picked, or else the largest.
+    private var shown: Category? {
+        if let category { return category }
+        if let largest = groups.max(by: { $0.bytes < $1.bytes }) { return .rule(largest.id) }
+        return model.result?.tools.isEmpty == false ? .tools : nil
+    }
+
+    /// Categories on the left, the chosen category's items on the right, and the selection bar under both.
     private func list(_ result: CleanupScanResult) -> some View {
-        List(selection: $focus) {
-            Section {
+        HStack(spacing: 0) {
+            categories(result)
+                .frame(width: 300)
+            Divider()
+            items(result)
+                .frame(maxWidth: .infinity)
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            SelectionBar(count: model.selection.count, bytes: model.selectedBytes, tint: SidebarItem.cleanup.accent,
+                         solid: reduceTransparency) { reviewing = true }
+        }
+        .onChange(of: category) {
+            if case .rule(let id)? = category { focus = .rule(id) }
+        }
+    }
+
+    private func categories(_ result: CleanupScanResult) -> some View {
+        List(selection: Binding(get: { shown }, set: { category = $0 })) {
+            Section("Moved to the Trash") {
                 ForEach(groups) { group in
-                    DisclosureGroup(isExpanded: isExpanded(group)) {
-                        ForEach(group.items) { item in
-                            ItemRow(item: item, model: model).tag(Focus.item(item.id))
+                    RuleRow(group: group, model: model)
+                        .tag(Category.rule(group.id))
+                        .contextMenu {
+                            Button("Select All in \(group.rule.title)") { setAll(group, true) }
+                            Button("Deselect All in \(group.rule.title)") { setAll(group, false) }
                         }
-                    } label: {
-                        RuleRow(group: group, model: model)
-                    }
-                    .tag(Focus.rule(group.id))
                 }
-            } header: {
-                Text("Moved to the Trash, so you can put anything back")
             }
             if !result.tools.isEmpty || model.isMeasuringTools {
+                Section("Cleaned with their own tools") {
+                    ToolsRow(tools: result.tools, measuring: model.isMeasuringTools)
+                        .tag(Category.tools)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
+    }
+
+    @ViewBuilder private func items(_ result: CleanupScanResult) -> some View {
+        switch shown {
+        case .rule(let id)?:
+            if let group = groups.first(where: { $0.id == id }) {
+                List(selection: $focus) {
+                    // The first row, not a section header: a header is cut to one line, and the reason needs two or
+                    // three. Outside the list, its unwrapped width breaks the window's layout.
+                    CategoryHeader(group: group)
+                        .selectionDisabled()
+                        .listRowSeparator(.hidden)
+                    ForEach(group.items) { item in
+                        ItemRow(item: item, model: model, quickLook: $quickLook).tag(Focus.item(item.id))
+                    }
+                }
+                .scrollEdgeEffectStyle(.hard, for: .bottom)
+                .onKeyPress(.space) {
+                    guard case .item(let id)? = focus, let item = result.items.first(where: { $0.id == id }) else { return .ignored }
+                    model.setSelected(item, !model.isSelected(item))
+                    return .handled
+                }
+            }
+        case .tools?:
+            List {
                 Section {
                     ForEach(result.tools, id: \.rule.id) { ToolRow(finding: $0) }
                     if model.isMeasuringTools && result.tools.isEmpty {
@@ -161,32 +224,74 @@ struct CleanupView: View {
                             ProgressView().controlSize(.small)
                         }
                     }
-                } header: {
-                    Text("Cleaned with their own tools")
                 } footer: {
                     Text("These tools delete for good, without the Trash, so Sweep doesn't run them. Copy a command and run it in Terminal when you're ready.")
                         .foregroundStyle(.readableSecondary)
                 }
             }
-        }
-        // A safe-area *bar* (not inset) joins the scroll edge effect: rows under it are blurred out.
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
-        .onKeyPress(.space) {
-            guard case .item(let id)? = focus, let item = result.items.first(where: { $0.id == id }) else { return .ignored }
-            model.setSelected(item, !model.isSelected(item))
-            return .handled
-        }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
-            SelectionBar(count: model.selection.count, bytes: model.selectedBytes, tint: SidebarItem.cleanup.accent,
-                         solid: reduceTransparency) { reviewing = true }
+        case nil:
+            Color.clear
         }
     }
 
-    /// Small groups start open, big ones (178 caches) start closed. A default rather than
-    /// state set after the scan: the list ignores expansion changed in the update that builds it.
-    private func isExpanded(_ group: RuleGroup) -> Binding<Bool> {
-        Binding(get: { expanded[group.id] ?? (group.items.count <= 6) },
-                set: { expanded[group.id] = $0 })
+    private func setAll(_ group: RuleGroup, _ on: Bool) {
+        for item in group.items { model.setSelected(item, on) }
+    }
+}
+
+/// The items pane's heading: the category, how much it holds, and why Sweep lists it.
+private struct CategoryHeader: View {
+    let group: CleanupView.RuleGroup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(group.rule.title)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text(group.bytes.bytesText)
+                    .font(.title2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if !group.rule.reviewUnlessKnownOwner { SafetyLabel(safety: group.rule.safety) }
+                Text(group.rule.why)
+                    .foregroundStyle(.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.callout)
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+/// The left pane's entry for tools that clean their own caches.
+private struct ToolsRow: View {
+    let tools: [ToolFinding]
+    let measuring: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "terminal")
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Developer tools").font(.headline)
+                Text(measuring && tools.isEmpty ? "Measuring…" : tools.count == 1 ? "1 tool, its own command" : "\(tools.count) tools, each with its own command")
+                    .font(.callout)
+                    .foregroundStyle(.readableSecondary)
+            }
+            Spacer(minLength: 8)
+            Text(tools.reduce(0) { $0 + $1.bytes }.bytesText)
+                .monospacedDigit()
+                .foregroundStyle(.readableSecondary)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -221,11 +326,9 @@ private struct RuleRow: View {
                 Text(summary).font(.callout).foregroundStyle(.readableSecondary)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            Spacer(minLength: 12)
-            if let safety = uniformSafety { SafetyLabel(safety: safety) }
+            Spacer(minLength: 8)
             Text(group.bytes.bytesText)
                 .monospacedDigit()
-                .frame(minWidth: 72, alignment: .trailing)
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
@@ -233,25 +336,14 @@ private struct RuleRow: View {
         .accessibilityValue("\(group.bytes.bytesText), \(summary)")
     }
 
-    /// "178 items: 12 ticked, 160 to review, 6 in use"
+    /// "12 of 178 ticked · 6 in use"
     private var summary: String {
         let items = group.items
         let ticked = items.filter(model.isSelected).count
-        let review = items.filter { $0.safety != .safe }.count
         let open = items.filter(\.ownerIsRunning).count
-        let protected = items.filter { $0.protectedInside != nil }.count
-        var parts = ["\(ticked) ticked"]
-        if review > 0 { parts.append("\(review) to review") }
-        if open > 0 { parts.append("\(open) in use") }
-        if protected > 0 { parts.append("\(protected) protected") }
-        let count = items.count == 1 ? "1 item" : "\(items.count) items"
-        return "\(count): " + parts.joined(separator: ", ")
-    }
-
-    /// The label to show when every item shares one safety level.
-    private var uniformSafety: CleanupRule.Safety? {
-        let levels = Set(group.items.map(\.safety))
-        return levels.count == 1 ? levels.first : nil
+        var text = items.count == 1 ? (ticked == 1 ? "Ticked" : "Not ticked") : "\(ticked) of \(items.count) ticked"
+        if open > 0 { text += " · \(open) in use" }
+        return text
     }
 }
 
@@ -259,6 +351,7 @@ private struct RuleRow: View {
 private struct ItemRow: View {
     let item: CleanupItem
     let model: CleanupModel
+    @Binding var quickLook: URL?
 
     var body: some View {
         let appName = item.owner.flatMap(OwnerApps.name(for:))
@@ -294,11 +387,25 @@ private struct ItemRow: View {
                 .frame(minWidth: 72, alignment: .trailing)
         }
         .contextMenu {
-            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) }
-            Button("Copy Path") {
+            let name = appName ?? item.name
+            if model.isSelected(item) {
+                Button("Deselect “\(name)”", systemImage: "checkmark.square") { model.setSelected(item, false) }
+            } else {
+                Button("Select “\(name)”", systemImage: "square") { model.setSelected(item, true) }
+                    .disabled(!model.canSelect(item))
+            }
+            Divider()
+            Button("Quick Look", systemImage: "eye") { quickLook = URL(fileURLWithPath: item.path) }
+            Button("Reveal in Finder", systemImage: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
+            }
+            Button("Copy Path", systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(item.path, forType: .string)
             }
+            Divider()
+            Button("Never Clean This", systemImage: "nosign") { model.exclude(item) }
+                .help("Adds it to Excluded folders in Settings › Safety, where you can take it off again")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(appName ?? item.name)

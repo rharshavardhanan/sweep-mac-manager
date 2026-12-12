@@ -1,40 +1,116 @@
+import AppKit
 import SweepCore
 import SwiftUI
 import SystemConfiguration
 
-/// First launch only: four short steps that end at a first scan.
-/// 1. Hello: moving colour and one promise.
-/// 2. Your Mac: real disk numbers, measured on the spot.
-/// 3. Full Disk Access: the usual page, skipped when access is already on.
-/// 4. Ready: a card with what's on, the one choice (updates), and Run Smart Care.
-/// The step is remembered, because granting Full Disk Access makes macOS quit and reopen Sweep; the welcome picks up
-/// where it was, sees the grant, and moves on. Every step can be skipped: there is no account and no forced step.
+/// Whether this launch opens with the welcome instead of the main window. Decided once, at launch.
+enum Welcome {
+    static let isPending: Bool = {
+        #if DEBUG
+        // `-SweepWelcome <step>` opens the welcome at that step, for its screenshots and UI test; `-SweepSelect` skips it.
+        if let raw = UserDefaults.standard.string(forKey: "SweepWelcome"), let step = WelcomeView.Step(name: raw) {
+            UserDefaults.standard.set(step.rawValue, forKey: SweepSettings.welcomeStepKey)
+            return true
+        }
+        if UserDefaults.standard.string(forKey: "SweepSelect") != nil { return false }
+        #endif
+        return !UserDefaults.standard.bool(forKey: SweepSettings.welcomeDoneKey)
+    }()
+
+    /// Debug screenshots park the window off screen; the dimmed desktop would only flicker over the user's own screen.
+    static var isSnapshot: Bool {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "SweepSnapshot") != nil
+        #else
+        false
+        #endif
+    }
+}
+
+/// What the welcome leaves for the main window, which it opens as it closes.
+@MainActor
+enum WelcomeHandoff {
+    /// The user just went through (or skipped) the welcome: don't greet them with the Full Disk Access page again.
+    static var justFinished = false
+    /// They chose Run Smart Care on the last card.
+    static var runSmartCare = false
+}
+
+/// First launch only, in its own borderless window. Nothing else opens: the desktop dims, an orb in Sweep's colours
+/// grows out of the middle of the screen and opens into this card, and the dim lifts. Then six short steps:
+/// hello, pictures of Sweep, this Mac's disk, the safety promises, Full Disk Access, and a ready card that ends at a
+/// first scan. The step is remembered, because granting Full Disk Access makes macOS quit and reopen Sweep; the
+/// welcome comes back at that step, sees the grant, and moves on. Every step can be skipped, and closing the window
+/// counts as skipping: the main window always opens.
 struct WelcomeView: View {
     enum Step: Int, CaseIterable {
-        case hello, yourMac, access, ready
+        case hello, tour, yourMac, safety, access, ready
     }
 
-    @Binding var access: FullDiskAccessStatus
-    /// Called once, with true when the user chose Run Smart Care.
-    let onFinish: (_ runSmartCare: Bool) -> Void
+    enum Arrival {
+        case seed, orb, open, leaving
+    }
+
+    static let card = CGSize(width: 880, height: 600)
+
     @AppStorage(SweepSettings.welcomeStepKey) private var step = Step.hello
+    @State private var access = FullDiskAccess.status()
+    @State private var arrival = Arrival.seed
+    @State private var finished = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
+        let full = arrival == .open || arrival == .leaving
+        steps
+            .frame(width: Self.card.width, height: Self.card.height)
+            // The orb is this same card seen through a small round window, which then opens to the whole card.
+            .mask {
+                RoundedRectangle(cornerRadius: full ? 26 : 56, style: .continuous)
+                    .frame(width: full ? Self.card.width : 112, height: full ? Self.card.height : 112)
+            }
+            .overlay {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 72, height: 72)
+                    .opacity(arrival == .orb ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .scaleEffect(arrival == .seed ? 0.4 : arrival == .leaving ? 0.97 : 1)
+            .opacity(arrival == .seed || arrival == .leaving ? 0 : 1)
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.35), radius: 40, y: 18)
+            .padding(56)
+            .task { await arrive() }
+            .onExitCommand { finish(runSmartCare: false) }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+                // ⌘W or a close from Mission Control: treat it as Skip, so the main window still opens.
+                if (note.object as? NSWindow)?.identifier?.rawValue.contains("welcome") == true {
+                    finish(runSmartCare: false, animated: false)
+                }
+            }
+            #if DEBUG
+            .task { await SelfSnapshot.runIfRequested() }
+            #endif
+    }
+
+    private var steps: some View {
         ZStack {
+            Rectangle().fill(.background)
             switch step {
-            case .hello: HelloStep(next: advance).transition(stepTransition)
+            case .hello: HelloStep(revealed: arrival == .open, next: advance).transition(stepTransition)
+            case .tour: TourStep(next: advance).transition(stepTransition)
             case .yourMac: YourMacStep(next: advance).transition(stepTransition)
-            case .access:
-                FullDiskAccessView(status: $access, onNotNow: advance).transition(stepTransition)
-            case .ready: ReadyStep(access: access, finish: onFinish).transition(stepTransition)
+            case .safety: SafetyStep(next: advance).transition(stepTransition)
+            case .access: AccessStep(status: $access, next: advance).transition(stepTransition)
+            case .ready: ReadyStep(access: access) { finish(runSmartCare: $0) }.transition(stepTransition)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) { progress }
         .overlay(alignment: .topTrailing) {
             if step != .ready {
-                Button("Skip Intro") { onFinish(false) }
+                Button("Skip Intro") { finish(runSmartCare: false) }
                     .buttonStyle(.borderless)
                     .foregroundStyle(step == .hello ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
                     .padding(20)
@@ -45,6 +121,21 @@ struct WelcomeView: View {
         .onChange(of: access, initial: true) { _, now in
             if now == .granted, step == .access { step = .ready }
         }
+    }
+
+    /// The opening. With Reduce Motion, when resuming at a later step, or for a Debug screenshot, the card just fades in.
+    private func arrive() async {
+        guard arrival == .seed else { return }
+        guard !reduceMotion, step == .hello, !Welcome.isSnapshot else {
+            withAnimation(.easeOut(duration: 0.25)) { arrival = .open }
+            return
+        }
+        let backdrop = Backdrop(below: NSApp.windows.first { $0.identifier?.rawValue.contains("welcome") == true })
+        withAnimation(.spring(duration: 0.55, bounce: 0.2)) { arrival = .orb }
+        try? await Task.sleep(for: .milliseconds(800))
+        withAnimation(.spring(duration: 0.9, bounce: 0.12)) { arrival = .open }
+        try? await Task.sleep(for: .milliseconds(900))
+        backdrop.lift()
     }
 
     /// The new step arrives from the right as the old one leaves to the left, both through a short blur.
@@ -60,6 +151,25 @@ struct WelcomeView: View {
         step = next
     }
 
+    /// Marks the welcome done, opens the main window, and closes this one.
+    private func finish(runSmartCare: Bool, animated: Bool = true) {
+        guard !finished else { return }
+        finished = true
+        UserDefaults.standard.set(true, forKey: SweepSettings.welcomeDoneKey)
+        WelcomeHandoff.justFinished = true
+        WelcomeHandoff.runSmartCare = runSmartCare
+        openWindow(id: "main")
+        guard animated, !reduceMotion else {
+            dismissWindow(id: "welcome")
+            return
+        }
+        withAnimation(.easeOut(duration: 0.2)) { arrival = .leaving }
+        Task {
+            try? await Task.sleep(for: .milliseconds(220))
+            dismissWindow(id: "welcome")
+        }
+    }
+
     private var progress: some View {
         HStack(spacing: 8) {
             ForEach(Step.allCases, id: \.self) { item in
@@ -69,65 +179,50 @@ struct WelcomeView: View {
                     .frame(width: item == step ? 22 : 7, height: 7)
             }
         }
-        .padding(.bottom, 28)
+        .padding(.bottom, 22)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
     }
 }
 
-// MARK: - 1. Hello
+// MARK: - Shared pieces
 
-private struct HelloStep: View {
-    let next: () -> Void
-    @State private var shown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// Each step's main button: Return presses it.
+private struct NextButton: View {
+    var title = "Continue"
+    let action: () -> Void
 
     var body: some View {
-        ZStack {
-            SweepGradient(moving: !reduceMotion)
-                .ignoresSafeArea()
-            VStack(spacing: 18) {
-                Text("Sweep")
-                    .font(.system(size: 88, weight: .bold, design: .rounded))
-                    .tracking(-1.5)
-                    .accessibilityAddTraits(.isHeader)
-                    .entrance(shown, delay: 0)
-                Text("Finds what's filling your Mac, and clears it with care.\nNothing leaves this Mac. Nothing is removed until you've looked.")
-                    .font(.title2)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(4)
-                    .frame(maxWidth: 620)
-                    .entrance(shown, delay: 0.08)
-                Button(action: next) {
-                    Text("Get Started").padding(.horizontal, 12)
-                }
-                .buttonStyle(.glassProminent)
-                .controlSize(.extraLarge)
-                .keyboardShortcut(.defaultAction)
-                .padding(.top, 22)
-                .entrance(shown, delay: 0.16)
-                Text("Four short steps, under a minute.")
-                    .font(.callout)
-                    .opacity(0.85)
-                    .entrance(shown, delay: 0.24)
-            }
-            .foregroundStyle(.white)
-            .padding(48)
+        Button(action: action) {
+            Text(title).padding(.horizontal, 12)
         }
-        .environment(\.colorScheme, .dark)   // white type and dark glass over the colour, in either appearance
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)   // the colour runs up under the title bar
-        .onAppear { shown = true }
+        .buttonStyle(.glassProminent)
+        .controlSize(.extraLarge)
+        .keyboardShortcut(.defaultAction)
     }
 }
 
-/// The opening's one authored motion: each line rises 12 points out of a blur, a beat after the one above.
-/// With Reduce Motion everything is simply there.
-private extension View {
-    func entrance(_ shown: Bool, delay: Double) -> some View {
-        modifier(Entrance(shown: shown, delay: delay))
+/// A step's heading and one line under it.
+private struct StepTitle: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(title)
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle)
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 600)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
+/// Lines rise 12 points out of a blur, each a beat after the one above. With Reduce Motion everything is simply there.
 private struct Entrance: ViewModifier {
     let shown: Bool
     let delay: Double
@@ -139,7 +234,13 @@ private struct Entrance: ViewModifier {
             .opacity(hidden ? 0 : 1)
             .blur(radius: hidden ? 10 : 0)
             .offset(y: hidden ? 12 : 0)
-            .animation(.spring(duration: 0.7, bounce: 0).delay(delay + 0.15), value: shown)
+            .animation(.spring(duration: 0.7, bounce: 0).delay(delay), value: shown)
+    }
+}
+
+private extension View {
+    func entrance(_ shown: Bool, delay: Double) -> some View {
+        modifier(Entrance(shown: shown, delay: delay))
     }
 }
 
@@ -172,7 +273,125 @@ struct SweepGradient: View {
     }
 }
 
-// MARK: - 2. Your Mac
+// MARK: - 1. Hello
+
+private struct HelloStep: View {
+    /// True once the orb has opened into the card; the words arrive after that.
+    let revealed: Bool
+    let next: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            SweepGradient(moving: !reduceMotion)
+            VStack(spacing: 18) {
+                Text("Sweep")
+                    .font(.system(size: 88, weight: .bold, design: .rounded))
+                    .tracking(-1.5)
+                    .accessibilityAddTraits(.isHeader)
+                    .entrance(revealed, delay: 0.1)
+                Text("Finds what's filling your Mac, and clears it with care.\nNothing leaves this Mac. Nothing is removed until you've looked.")
+                    .font(.title2)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(4)
+                    .frame(maxWidth: 620)
+                    .entrance(revealed, delay: 0.18)
+                NextButton(title: "Get Started", action: next)
+                    .padding(.top, 22)
+                    .entrance(revealed, delay: 0.26)
+                Text("A few short steps, about a minute.")
+                    .font(.callout)
+                    .opacity(0.85)
+                    .entrance(revealed, delay: 0.34)
+            }
+            .foregroundStyle(.white)
+            .padding(48)
+        }
+        .environment(\.colorScheme, .dark)   // white type and dark glass over the colour, in either appearance
+    }
+}
+
+// MARK: - 2. Meet Sweep
+
+/// Three real pictures of Sweep (taken from a test fixture, so they show no one's files), cycling slowly. Hovering
+/// pauses it; the names underneath jump straight to a picture. With Reduce Motion nothing moves on its own.
+private struct TourStep: View {
+    let next: () -> Void
+
+    private struct Slide {
+        let image: String
+        let name: String
+        let text: String
+    }
+
+    private static let slides = [
+        Slide(image: "TourSmartCare", name: "Smart Care",
+              text: "One scan checks junk, clutter, apps, security and speed. One button cleans what's safe."),
+        Slide(image: "TourSpaceLens", name: "Space Lens",
+              text: "A map of everything on your disk, System Data included, so nothing stays a mystery."),
+        Slide(image: "TourReview", name: "Review",
+              text: "Every clean shows its list first. Items go to the Trash, and History can put them back."),
+    ]
+
+    @State private var index = 0
+    @State private var zoomed = false
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 20) {
+            StepTitle(title: "Meet Sweep", subtitle: "Everything a cleaner should do, nothing it shouldn't.")
+            ZStack {
+                ForEach(Self.slides.indices, id: \.self) { i in
+                    if i == index {
+                        Image(Self.slides[i].image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                            .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
+                            .scaleEffect(zoomed ? 1.04 : 1)
+                            .transition(.opacity)
+                            .accessibilityLabel("A picture of \(Self.slides[i].name)")
+                    }
+                }
+            }
+            .frame(height: 290)
+            HStack(spacing: 8) {
+                ForEach(Self.slides.indices, id: \.self) { i in
+                    Button(Self.slides[i].name) { show(i) }
+                        .buttonStyle(.bordered)
+                        .tint(i == index ? .accentColor : nil)
+                        .controlSize(.small)
+                }
+            }
+            Text(Self.slides[index].text)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 520, minHeight: 36)
+                .id(index)
+                .transition(.opacity)
+            NextButton(action: next)
+        }
+        .padding(.horizontal, 48)
+        .padding(.top, 36)
+        .padding(.bottom, 52)
+        .onHover { hovering = $0 }
+        .task(id: index) {
+            zoomed = false
+            guard !reduceMotion else { return }
+            withAnimation(.linear(duration: 5)) { zoomed = true }
+            try? await Task.sleep(for: .seconds(4.5))
+            while hovering, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+            if !Task.isCancelled { show((index + 1) % Self.slides.count) }
+        }
+    }
+
+    private func show(_ i: Int) {
+        withAnimation(.easeOut(duration: 0.5)) { index = i }
+    }
+}
+
+// MARK: - 3. Your Mac
 
 /// The first little win: real numbers about this Mac in under a second, with no permission needed.
 private struct YourMacStep: View {
@@ -182,28 +401,13 @@ private struct YourMacStep: View {
 
     var body: some View {
         VStack(spacing: 30) {
-            VStack(spacing: 10) {
-                Text("Here's your Mac right now")
-                    .font(.largeTitle.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Text(caption)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 560)
-            }
+            StepTitle(title: "Here's your Mac right now", subtitle: caption)
             if let disk {
                 bar(disk)
             }
-            Button(action: next) {
-                Text("Continue").padding(.horizontal, 12)
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.extraLarge)
-            .keyboardShortcut(.defaultAction)
+            NextButton(action: next)
         }
         .padding(48)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeTotalCapacityKey,
                                                                                 .volumeAvailableCapacityForImportantUsageKey])
@@ -218,7 +422,7 @@ private struct YourMacStep: View {
     private var caption: String {
         guard let disk else { return "Sweep reads your disk's numbers without asking for anything." }
         let used = (disk.total - disk.free).formatted(.byteCount(style: .file))
-        return "\(used) is in use. Next, Sweep can look inside it: caches, old downloads, leftovers from apps you deleted, and System Data."
+        return "\(used) is in use. Sweep can look inside it: caches, old downloads, leftovers from apps you deleted, and System Data."
     }
 
     private func bar(_ disk: (total: Int64, free: Int64)) -> some View {
@@ -258,43 +462,121 @@ private struct YourMacStep: View {
     }
 }
 
-// MARK: - 4. Ready
+// MARK: - 4. Safe by design
 
-/// The closing card: this Mac's name, what is switched on, the one real choice, and the first scan one click away.
+/// Why Sweep can be trusted with Full Disk Access, in five promises that arrive one after another.
+private struct SafetyStep: View {
+    let next: () -> Void
+    @State private var shown = false
+
+    private static let promises: [(symbol: String, color: Color, title: String, text: String)] = [
+        ("arrow.uturn.backward.circle.fill", .green, "Trash first, always",
+         "Cleaned files go to the Trash, and History can put any of them back."),
+        ("eye.circle.fill", .blue, "Dry run until you say so",
+         "Sweep shows what it would do and changes nothing until you turn Dry run off."),
+        ("lock.circle.fill", .purple, "Hands off your private things",
+         "Keychains, SSH keys, Photos, Mail, Messages and iCloud Drive are never touched."),
+        ("wifi.slash", .teal, "Nothing leaves your Mac",
+         "No account and no analytics. The internet is used only for features you switch on."),
+        ("checkmark.shield.fill", .orange, "Threats are isolated, not deleted",
+         "Anything suspicious goes into a quarantine you can restore from."),
+    ]
+
+    var body: some View {
+        VStack(spacing: 26) {
+            StepTitle(title: "Safe by design", subtitle: "Sweep can see a lot of your Mac. Here is what it promises to do with that.")
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(Array(Self.promises.enumerated()), id: \.offset) { i, promise in
+                    HStack(alignment: .top, spacing: 14) {
+                        Image(systemName: promise.symbol)
+                            .font(.title)
+                            .foregroundStyle(promise.color)
+                            .symbolEffect(.bounce, value: shown)
+                            .frame(width: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(promise.title).font(.headline)
+                            Text(promise.text).foregroundStyle(.readableSecondary)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .entrance(shown, delay: 0.1 + Double(i) * 0.09)
+                }
+            }
+            .frame(maxWidth: 580, alignment: .leading)
+            NextButton(action: next)
+                .entrance(shown, delay: 0.6)
+        }
+        .padding(48)
+        .onAppear { shown = true }
+    }
+}
+
+// MARK: - 5. Full Disk Access
+
+private struct AccessStep: View {
+    @Binding var status: FullDiskAccessStatus
+    let next: () -> Void
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(spacing: 26) {
+            StepTitle(title: "One switch to turn on",
+                      subtitle: "Full Disk Access lets Sweep measure everything, including the folders macOS keeps private. It only reads; the promises still hold.")
+            FullDiskAccessIllustration()
+            HStack(spacing: 12) {
+                Button("Not Now", action: next)
+                    .controlSize(.extraLarge)
+                Button("Open System Settings") {
+                    if let url = FullDiskAccessView.settingsURL { openURL(url) }
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.extraLarge)
+                .keyboardShortcut(.defaultAction)
+            }
+            Text("macOS then asks to reopen Sweep: choose Quit & Reopen, and the welcome carries on from here.")
+                .font(.callout)
+                .foregroundStyle(.readableSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 520)
+        }
+        .padding(48)
+        .task { await FullDiskAccessView.watch($status) }
+    }
+}
+
+// MARK: - 6. Ready
+
+/// The closing card: this Mac's name over Sweep's colours, what is switched on, the one real choice, and the first
+/// scan one click away.
 private struct ReadyStep: View {
     let access: FullDiskAccessStatus
     let finish: (_ runSmartCare: Bool) -> Void
 
     var body: some View {
-        VStack(spacing: 30) {
-            VStack(spacing: 0) {
-                ZStack(alignment: .bottomLeading) {
-                    SweepGradient(moving: false)
-                    Text("\(Self.macName) is ready")
-                        .font(.title.bold())
-                        .lineLimit(2)
-                        .foregroundStyle(.white)
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(22)
-                }
-                .frame(height: 132)
-                VStack(spacing: 14) {
-                    row("Full Disk Access", access == .granted ? "On" : "Off. Turn it on any time from the sidebar.")
-                    Divider()
-                    row("Dry run", SweepSettings.realRuns ? "Off. Cleanups really change files." : "On. Sweep shows what it would do and changes nothing.")
-                    if AppUpdater.shared.isAvailable {
-                        Divider()
-                        UpdatesToggle()
-                    }
-                }
-                .padding(22)
-                .background(.background)
+        VStack(spacing: 0) {
+            ZStack(alignment: .bottomLeading) {
+                SweepGradient(moving: false)
+                Text("\(Self.macName) is ready")
+                    .font(.largeTitle.bold())
+                    .lineLimit(2)
+                    .foregroundStyle(.white)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 48)
+                    .padding(.bottom, 26)
             }
-            .frame(width: 520)
-            .clipShape(.rect(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.18), radius: 24, y: 12)
-            .accessibilityElement(children: .contain)
-
+            .frame(height: 190)
+            VStack(spacing: 14) {
+                row("Full Disk Access", access == .granted ? "On" : "Off. Turn it on any time from the sidebar.")
+                Divider()
+                row("Dry run", SweepSettings.realRuns ? "Off. Cleanups really change files." : "On. Sweep shows what it would do and changes nothing.")
+                if AppUpdater.shared.isAvailable {
+                    Divider()
+                    UpdatesToggle()
+                }
+            }
+            .frame(maxWidth: 600)
+            .padding(.top, 30)
+            Spacer(minLength: 0)
             HStack(spacing: 12) {
                 Button("Explore on My Own") { finish(false) }
                     .controlSize(.extraLarge)
@@ -305,15 +587,14 @@ private struct ReadyStep: View {
                 .controlSize(.extraLarge)
                 .keyboardShortcut(.defaultAction)
             }
+            .padding(.bottom, 58)
         }
-        .padding(48)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func row(_ title: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             Text(title)
-                .frame(width: 130, alignment: .leading)
+                .frame(width: 140, alignment: .leading)
             Text(value)
                 .foregroundStyle(.readableSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -27,7 +27,9 @@ enum SelfSnapshot {
         default: break
         }
         guard let path = UserDefaults.standard.string(forKey: "SweepSnapshot") else { return }
+        // The main window, or the borderless welcome card when that is what's open.
         let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) })
+            ?? NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.contains("welcome") == true })
         window?.ignoresMouseEvents = true
         // `-SweepWindowSize 1280x840` sizes the window first, because macOS restores whatever size it had last.
         if let size = UserDefaults.standard.string(forKey: "SweepWindowSize")?.split(separator: "x").compactMap({ Double($0) }),
@@ -83,9 +85,22 @@ enum SelfSnapshot {
         let content = try await SCShareableContent.currentProcess
         // Sweep also owns untitled utility windows (one is screen-sized and see-through), so never pick by position or size.
         // Ask AppKit for the visible window with a title bar, then capture exactly that window by its ID.
-        guard let main = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }) else { throw NoWindow() }
-        let image = try await image(of: main, in: content)
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+        // The borderless welcome card counts too, when it is the window that's open.
+        guard let main = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) })
+            ?? NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.contains("welcome") == true })
+        else { throw NoWindow() }
+        // ScreenCaptureKit nearly always refuses the borderless welcome card (-3811), so AppKit draws that one itself.
+        let rep: NSBitmapImageRep
+        if main.styleMask.contains(.titled) {
+            rep = NSBitmapImageRep(cgImage: try await image(of: main, in: content))
+        } else {
+            guard let view = main.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                throw NoWindow()
+            }
+            view.cacheDisplay(in: view.bounds, to: drawn)
+            rep = drawn
+        }
+        guard let png = rep.representation(using: .png, properties: [:]) else {
             throw NotEncodable()
         }
         try png.write(to: url)
@@ -102,4 +117,5 @@ enum SelfSnapshot {
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 }
+
 #endif

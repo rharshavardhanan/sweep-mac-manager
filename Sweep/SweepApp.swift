@@ -33,6 +33,20 @@ struct SweepApp: App {
         .defaultSize(width: 1_280, height: 840)
         .windowToolbarStyle(.unified)
         .commands { CheckForUpdatesCommand() }
+        // On first launch the welcome opens instead, and opens this window when it's done.
+        .defaultLaunchBehavior(Welcome.isPending ? .suppressed : .automatic)
+
+        // First launch only: a borderless card that grows out of the desktop (WelcomeView).
+        Window("Welcome to Sweep", id: "welcome") {
+            WelcomeView()
+                .containerBackground(.clear, for: .window)
+        }
+        .windowStyle(.plain)
+        .windowResizability(.contentSize)
+        .windowBackgroundDragBehavior(.enabled)
+        .defaultWindowPlacement { _, _ in WindowPlacement(.center) }
+        .defaultLaunchBehavior(Welcome.isPending ? .presented : .suppressed)
+        .restorationBehavior(.disabled)
 
         Settings {
             SettingsView(cleanup: cleanup)

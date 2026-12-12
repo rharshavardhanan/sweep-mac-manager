@@ -7,15 +7,11 @@ struct FullDiskAccessView: View {
     let onNotNow: () -> Void
     @Environment(\.openURL) private var openURL
 
-    private static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+    static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
 
     var body: some View {
         VStack(spacing: 28) {
-            Image(systemName: "lock.shield")
-                .font(.system(size: 64))
-                .foregroundStyle(.tint)
-                .symbolEffect(.pulse)
-                .accessibilityHidden(true)
+            FullDiskAccessIllustration()
 
             VStack(spacing: 10) {
                 Text("Give Sweep Full Disk Access")
@@ -61,7 +57,7 @@ struct FullDiskAccessView: View {
         }
         .padding(48)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { await watchForGrant() }
+        .task { await Self.watch($status) }
     }
 
     /// Every icon gets the same 28-point slot, so the four lines of text start at the same x position.
@@ -76,12 +72,12 @@ struct FullDiskAccessView: View {
         .font(.body)
     }
 
-    /// Re-probes every 2 seconds while this screen is visible. There is no notification for TCC changes, so polling is the only way.
-    /// SwiftUI cancels this task when the view disappears.
-    private func watchForGrant() async {
+    /// Re-probes every 2 seconds while a screen that asks for access is visible. There is no notification for TCC
+    /// changes, so polling is the only way. SwiftUI cancels the task when the view disappears.
+    static func watch(_ status: Binding<FullDiskAccessStatus>) async {
         while !Task.isCancelled {
-            status = FullDiskAccess.status()
-            if status == .granted { return }
+            status.wrappedValue = FullDiskAccess.status()
+            if status.wrappedValue == .granted { return }
             try? await Task.sleep(for: .seconds(2))
         }
     }

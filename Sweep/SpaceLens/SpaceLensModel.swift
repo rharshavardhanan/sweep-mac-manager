@@ -41,7 +41,12 @@ final class SpaceLensModel {
     /// Bumped by every scan and cancel, so a stopped scan can never overwrite a newer one.
     private var generation = 0
 
-    let homeURL = FileManager.default.homeDirectoryForCurrentUser
+    let homeURL: URL
+
+    /// `home` is the real home folder, or a Debug fixture's fake one, so pictures taken in fixture mode show no real folder names.
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        homeURL = home
+    }
     private static let dataRoot = URL(fileURLWithPath: "/System/Volumes/Data")
 
     var report: DiskReport? { if case .ready(let report) = phase { report } else { nil } }

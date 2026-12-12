@@ -1,14 +1,14 @@
 import SwiftUI
 import SweepCore
 
-/// Chooses between the first-run welcome, FDA onboarding and the main window, and re-checks access whenever Sweep comes to the front.
+/// Chooses between FDA onboarding and the main window, and re-checks access whenever Sweep comes to the front.
 struct RootView: View {
     @State private var selection: SidebarItem? = .overview
     @State private var access: FullDiskAccessStatus = FullDiskAccess.status()
-    @State private var showOnboarding = FullDiskAccess.status() != .granted
-    @State private var showWelcome = !UserDefaults.standard.bool(forKey: SweepSettings.welcomeDoneKey)
+    /// Not straight after the welcome, which has just offered Full Disk Access.
+    @State private var showOnboarding = FullDiskAccess.status() != .granted && !WelcomeHandoff.justFinished
     /// Kept here so a finished map survives switching to another sidebar page and back.
-    @State private var spaceLens = SpaceLensModel()
+    @State private var spaceLens: SpaceLensModel
     @State private var overview = OverviewModel()
     @State private var cleanup: CleanupModel
     /// Shares Cleanup's place (the real Mac or the same fixture) and journal, so History covers both pages.
@@ -25,6 +25,7 @@ struct RootView: View {
     /// `cleanup` is made by the app, so Settings (Uninstall, Dry run) works in the same place as the pages.
     init(cleanup: CleanupModel) {
         _cleanup = State(initialValue: cleanup)
+        _spaceLens = State(initialValue: SpaceLensModel(home: URL(fileURLWithPath: cleanup.home, isDirectory: true)))
         _clutter = State(initialValue: MyClutterModel(cleanup: cleanup))
         _applications = State(initialValue: ApplicationsModel(cleanup: cleanup))
         _protection = State(initialValue: ProtectionModel(cleanup: cleanup))
@@ -34,29 +35,13 @@ struct RootView: View {
         if let raw = UserDefaults.standard.string(forKey: "SweepSelect"), let item = SidebarItem(rawValue: raw) {
             _selection = State(initialValue: item)
             _showOnboarding = State(initialValue: false)
-            _showWelcome = State(initialValue: false)
-        }
-        // `-SweepWelcome <hello|yourMac|access|ready>` shows the welcome at that step, for its screenshots.
-        if let raw = UserDefaults.standard.string(forKey: "SweepWelcome"), let step = WelcomeView.Step(name: raw) {
-            UserDefaults.standard.set(step.rawValue, forKey: SweepSettings.welcomeStepKey)
-            _showWelcome = State(initialValue: true)
         }
         #endif
     }
 
     var body: some View {
         Group {
-            if showWelcome {
-                WelcomeView(access: $access) { runSmartCare in
-                    UserDefaults.standard.set(true, forKey: SweepSettings.welcomeDoneKey)
-                    showWelcome = false
-                    showOnboarding = false
-                    if runSmartCare {
-                        selection = .smartCare
-                        startSmartCare = true
-                    }
-                }
-            } else if showOnboarding && access != .granted {
+            if showOnboarding && access != .granted {
                 FullDiskAccessView(status: $access, onNotNow: { showOnboarding = false })
             } else {
                 mainWindow
@@ -64,16 +49,19 @@ struct RootView: View {
         }
         .animation(.smooth, value: access)
         .animation(.smooth, value: showOnboarding)
-        .animation(.smooth, value: showWelcome)
+        .onAppear {
+            // Opened by the welcome's Run Smart Care.
+            if WelcomeHandoff.runSmartCare {
+                WelcomeHandoff.runSmartCare = false
+                selection = .smartCare
+                startSmartCare = true
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { access = FullDiskAccess.status() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .sweepRunSmartCare)) { _ in
             showOnboarding = false
-            if showWelcome {
-                UserDefaults.standard.set(true, forKey: SweepSettings.welcomeDoneKey)
-                showWelcome = false
-            }
             selection = .smartCare
             startSmartCare = true
         }

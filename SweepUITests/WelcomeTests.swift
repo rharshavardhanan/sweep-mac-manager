@@ -10,8 +10,11 @@ final class WelcomeTests: XCTestCase {
 
         XCTAssert(app.buttons["Get Started"].waitForExistence(timeout: 15), "the welcome didn't open")
         app.typeKey(.return, modifierFlags: [])
-        XCTAssert(app.buttons["Continue"].waitForExistence(timeout: 5), "Your Mac didn't follow Hello")
-        app.typeKey(.return, modifierFlags: [])
+        // Tour, Your Mac and Safety each end in Continue. Wait for each step's heading so one Return moves one step.
+        for heading in ["Meet Sweep", "Here's your Mac right now", "Safe by design"] {
+            XCTAssert(app.staticTexts[heading].waitForExistence(timeout: 5), "\(heading) didn't appear")
+            app.typeKey(.return, modifierFlags: [])
+        }
         // Full Disk Access shows only while access is off; with it on, the welcome goes straight to the card.
         if app.buttons["Not Now"].waitForExistence(timeout: 3) {
             app.buttons["Not Now"].click()

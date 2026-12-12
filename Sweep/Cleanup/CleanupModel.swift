@@ -197,6 +197,17 @@ final class CleanupModel: ReviewRunner {
         if on { selection.insert(item.id) } else { selection.remove(item.id) }
     }
 
+    /// Never Clean This: the item joins Settings' excluded folders, which PathGuard refuses at every scan and every
+    /// removal, and it leaves this list now. Settings › Safety takes it off again.
+    func exclude(_ item: CleanupItem) {
+        let paths = Array(Set(SweepSettings.excluded + [item.path])).sorted()
+        UserDefaults.standard.set(paths, forKey: SweepSettings.excludedKey)
+        selection.remove(item.id)
+        if let result {
+            self.result = CleanupScanResult(items: result.items.filter { $0.id != item.id }, tools: result.tools)
+        }
+    }
+
     // MARK: Run
 
     /// The items the last run was given, and what happened to each.

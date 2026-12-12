@@ -104,6 +104,11 @@ struct BackgroundInspector: View {
                              ? "Part of macOS, so Sweep leaves it alone."
                              : "Remove this in System Settings or in the app it belongs to. Sweep quarantines only launch items.")
                             .foregroundStyle(.readableSecondary)
+                        if item.signature?.kind != .apple {
+                            Button("Open Login Items & Extensions") {
+                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
+                            }
+                        }
                     }
                     if !item.path.isEmpty {
                         Button("Reveal in Finder") {
